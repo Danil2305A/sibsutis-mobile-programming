@@ -19,12 +19,15 @@ class GoldRateProvider(
 
         cache.getTodayPrice()?.let { return it }
 
-        val price = fetchFromNetwork() ?: return null
-        cache.save(price, cache.today())
+        val result = fetchFromNetwork() ?: return null
+        val (price, date) = result
+        cache.save(price, date)
         return price
     }
 
     fun getLastKnownRate(): Double? = cache.getLastPrice()
+    fun getTodayDate(): String = cache.today()
+    fun getLastDate(): String? = cache.getLastDate()
 
     suspend fun getGoldRateForDate(date: Date = Date()): Double? {
         val dateStr = dateFormat.format(date)
@@ -38,7 +41,7 @@ class GoldRateProvider(
 
     private fun daysToMillis(daysCount: Int): Long = daysCount * 24L * 60 * 60 * 1000
 
-    private suspend fun fetchFromNetwork(): Double? {
+    private suspend fun fetchFromNetwork(): Pair<Double, String>? {
         return try {
             val today = clock()
             val from = Date(today.time - daysToMillis(FALLBACK_DAYS))
@@ -46,11 +49,14 @@ class GoldRateProvider(
                 dateFormat.format(from),
                 dateFormat.format(today)
             )
-            response.records
+            val record = response.records
                 .asSequence()
                 .filter { it.code == GOLD_CODE }
-                .mapNotNull { it.parsePrice() }
-                .lastOrNull()
+                .lastOrNull{ it.parsePrice() != null }
+                ?: return null
+            val price = record.parsePrice() ?: return null
+            val date = record.date ?: cache.today()
+            return price to date
         } catch (e: Exception) {
             null
         }

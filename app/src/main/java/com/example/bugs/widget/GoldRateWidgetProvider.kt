@@ -27,10 +27,13 @@ class GoldRateWidgetProvider : AppWidgetProvider() {
     ) {
         val cache = GoldRateCache(context)
         val price = cache.getLastPrice()
-        val text = price?.let { formatPrice(it) } ?: "—"
+        val date = cache.getLastDate()
+
+        val priceText = price?.let { formatPrice(it) } ?: "—"
+        val dateText = date ?: ""
 
         appWidgetIds.forEach { id ->
-            appWidgetManager.updateAppWidget(id, buildViews(context, appWidgetIds, text))
+            appWidgetManager.updateAppWidget(id, buildViews(context, appWidgetIds, priceText, dateText))
         }
     }
 
@@ -45,7 +48,7 @@ class GoldRateWidgetProvider : AppWidgetProvider() {
             if (ids.isNotEmpty()) {
                 ids.forEach { id ->
                     AppWidgetManager.getInstance(context)
-                        .updateAppWidget(id, buildViews(context, ids, "загрузка…"))
+                        .updateAppWidget(id, buildViews(context, ids, "загрузка…", ""))
                 }
                 enqueueUpdate(context)
             }
@@ -69,10 +72,12 @@ class GoldRateWidgetProvider : AppWidgetProvider() {
         fun buildViews(
             context: Context,
             appWidgetIds: IntArray,
-            priceText: String
+            priceText: String,
+            dateText: String
         ): RemoteViews {
             return RemoteViews(context.packageName, R.layout.widget_gold_ball).apply {
                 setTextViewText(R.id.tvGoldPrice, priceText)
+                setTextViewText(R.id.tvGoldDate, dateText)
 
                 val intent = Intent(context, GoldRateWidgetProvider::class.java).apply {
                     action = ACTION_REFRESH_CLICK
@@ -86,16 +91,17 @@ class GoldRateWidgetProvider : AppWidgetProvider() {
                 )
                 setOnClickPendingIntent(R.id.ivBall, pendingIntent)
                 setOnClickPendingIntent(R.id.tvGoldPrice, pendingIntent)
+                setOnClickPendingIntent(R.id.tvGoldDate, pendingIntent)
             }
         }
 
-        fun updateAll(context: Context, priceText: String) {
+        fun updateAll(context: Context, priceText: String, dateText: String) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(
                 ComponentName(context, GoldRateWidgetProvider::class.java)
             )
             ids.forEach { id ->
-                manager.updateAppWidget(id, buildViews(context, ids, priceText))
+                manager.updateAppWidget(id, buildViews(context, ids, priceText, dateText))
             }
         }
 
@@ -115,8 +121,9 @@ class GoldRateWorker(
 
         if (!isNetworkAvailable()) {
             val lastKnown = provider.getLastKnownRate()
+            val lastDate = provider.getLastDate() ?: ""
             val text = lastKnown?.let { GoldRateWidgetProvider.formatPrice(it) } ?: "нет сети"
-            GoldRateWidgetProvider.updateAll(applicationContext, text)
+            GoldRateWidgetProvider.updateAll(applicationContext, text, lastDate)
             return Result.success()
         }
 
@@ -124,19 +131,22 @@ class GoldRateWorker(
             val price = provider.getTodayGoldRate()
             if (price == null) {
                 val lastKnown = provider.getLastKnownRate()
+                val lastDate = provider.getLastDate() ?: ""
                 val text = lastKnown?.let { GoldRateWidgetProvider.formatPrice(it) } ?: "нет данных"
-                GoldRateWidgetProvider.updateAll(applicationContext, text)
+                GoldRateWidgetProvider.updateAll(applicationContext, text, lastDate)
                 return Result.success()
             }
             GoldRateWidgetProvider.updateAll(
                 applicationContext,
-                GoldRateWidgetProvider.formatPrice(price)
+                GoldRateWidgetProvider.formatPrice(price),
+                provider.getLastDate() ?: provider.getTodayDate()
             )
             Result.success()
         } catch (e: Exception) {
             val lastKnown = provider.getLastKnownRate()
+            val lastDate = provider.getLastDate() ?: ""
             val text = lastKnown?.let { GoldRateWidgetProvider.formatPrice(it) } ?: "ошибка"
-            GoldRateWidgetProvider.updateAll(applicationContext, text)
+            GoldRateWidgetProvider.updateAll(applicationContext, text, lastDate)
             Result.success()
         }
     }
