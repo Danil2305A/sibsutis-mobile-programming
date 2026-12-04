@@ -38,7 +38,8 @@ fun MainScreen(
         R.drawable.rules,
         R.drawable.authors,
         R.drawable.game,
-        R.drawable.leaderboard
+        R.drawable.leaderboard,
+        R.drawable.game,
     )
     val tabTitles = stringArrayResource(R.array.tabs)
     val pagerState = rememberPagerState(pageCount = { tabIcons.size })
@@ -85,6 +86,7 @@ fun MainScreen(
                 3 -> TabContentWithTitle(tabTitles[3]) { AuthorsScreen() }
                 4 -> GameScreen(gameSettings, currentPlayer)
                 5 -> TabContentWithTitle(tabTitles[4]) { LeaderboardScreen() }
+                6 -> TabContentWithTitle("Тест сети") { ConnectionTestScreen() }
             }
         }
     }
