@@ -61,7 +61,7 @@ fun MainScreen(
                 selectedTabIndex = pagerState.currentPage
             ) {
                 tabIcons.forEachIndexed { i, iconRes ->
-                    val tabEnabled = !(i == 1 && isDuelActive)
+                    val tabEnabled = !(i in 0..6 && isDuelActive)
                     Tab(
                         selected = pagerState.currentPage == i,
                         onClick = {
