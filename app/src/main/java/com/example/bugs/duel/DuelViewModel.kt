@@ -1,0 +1,267 @@
+package com.example.bugs.duel
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.bugs.data.db.dao.DuelDao
+import com.example.bugs.data.db.entity.DuelResultEntity
+import com.example.bugs.data.model.DifficultyPreset
+import com.example.bugs.data.model.GameSettings
+import com.example.bugs.viewmodel.GameViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.random.Random
+
+enum class DuelPhase {
+    LOBBY,
+    WAITING_GUEST,
+    MY_TURN,
+    OPPONENT_TURN,
+    FINISHED,
+    ABORTED
+}
+
+data class DuelUiState(
+    val phase: DuelPhase = DuelPhase.LOBBY,
+    val roomCode: String = "",
+    val isHost: Boolean = false,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val room: DuelRoom? = null,
+    val resultSaved: Boolean = false
+) {
+    val isMatchActive: Boolean
+        get() = phase == DuelPhase.WAITING_GUEST ||
+                phase == DuelPhase.MY_TURN ||
+                phase == DuelPhase.OPPONENT_TURN
+}
+
+class DuelViewModel(
+    private val repository: DuelRepository,
+    private val duelDao: DuelDao
+) : ViewModel() {
+
+    var uiState by mutableStateOf(DuelUiState())
+        private set
+
+    private var roomObserverJob: Job? = null
+    private var turnSyncJob: Job? = null
+    private var turnStartedForStatus: String? = null
+
+    fun createDuel(
+        playerName: String,
+        currentSettings: GameSettings,
+        goldRateScore: Int,
+        gameViewModel: GameViewModel
+    ) {
+        if (uiState.isLoading) return
+        viewModelScope.launch {
+            uiState = uiState.copy(isLoading = true, errorMessage = null)
+            try {
+                val halfDuration = (currentSettings.roundDuration / 2).coerceAtLeast(10)
+                val difficulty = DifficultyPreset.from(currentSettings)
+                val config = DuelConfig(
+                    speed = currentSettings.speed,
+                    maxBugAmount = currentSettings.maxBugAmount,
+                    bonusInterval = currentSettings.bonusInterval,
+                    turnDuration = halfDuration,
+                    difficultyName = difficulty.name,
+                    seed = Random.nextLong(),
+                    goldScore = goldRateScore
+                )
+                val code = repository.createRoom(playerName.ifBlank { "Игрок 1" }, config)
+                uiState = DuelUiState(
+                    phase = DuelPhase.WAITING_GUEST,
+                    roomCode = code,
+                    isHost = true
+                )
+                observeRoom(code, isHost = true, gameViewModel = gameViewModel)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = "Не удалось создать комнату: ${e.localizedMessage}"
+                )
+            }
+        }
+    }
+
+    fun joinDuel(
+        roomCode: String,
+        playerName: String,
+        gameViewModel: GameViewModel
+    ) {
+        val code = roomCode.trim()
+        if (code.length < 4) {
+            uiState = uiState.copy(errorMessage = "Введите 4-значный код комнаты")
+            return
+        }
+        if (uiState.isLoading) return
+
+        viewModelScope.launch {
+            uiState = uiState.copy(isLoading = true, errorMessage = null)
+            val result = repository.joinRoom(code, playerName.ifBlank { "Игрок 2" })
+            result.onSuccess {
+                uiState = DuelUiState(
+                    phase = DuelPhase.OPPONENT_TURN,
+                    roomCode = code,
+                    isHost = false
+                )
+                observeRoom(code, isHost = false, gameViewModel = gameViewModel)
+            }.onFailure { err ->
+                uiState = uiState.copy(
+                    isLoading = false,
+                    errorMessage = err.message ?: "Ошибка подключения"
+                )
+            }
+        }
+    }
+
+    private fun observeRoom(roomCode: String, isHost: Boolean, gameViewModel: GameViewModel) {
+        roomObserverJob?.cancel()
+        roomObserverJob = viewModelScope.launch {
+            repository.observeRoom(roomCode).collect { room ->
+                if (room == null) return@collect
+
+                val opponentConnected = if (isHost) {
+                    room.guest == null || room.guest.connected
+                } else {
+                    room.host.connected
+                }
+
+                if (room.status == DuelStatus.ABORTED ||
+                    (!opponentConnected && room.status != DuelStatus.WAITING && room.status != DuelStatus.FINISHED)
+                ) {
+                    turnSyncJob?.cancel()
+                    repository.cleanupDisconnectHandler()
+                    uiState = uiState.copy(
+                        phase = DuelPhase.ABORTED,
+                        room = room,
+                        errorMessage = "Соперник отключился. Матч прерван."
+                    )
+                    return@collect
+                }
+
+                val newPhase = when (room.status) {
+                    DuelStatus.WAITING -> DuelPhase.WAITING_GUEST
+                    DuelStatus.HOST_TURN -> if (isHost) DuelPhase.MY_TURN else DuelPhase.OPPONENT_TURN
+                    DuelStatus.GUEST_TURN -> if (!isHost) DuelPhase.MY_TURN else DuelPhase.OPPONENT_TURN
+                    DuelStatus.FINISHED -> DuelPhase.FINISHED
+                    else -> DuelPhase.ABORTED
+                }
+
+                uiState = uiState.copy(phase = newPhase, room = room)
+
+                if (newPhase == DuelPhase.MY_TURN && turnStartedForStatus != room.status) {
+                    turnStartedForStatus = room.status
+                    startLocalTurn(room, isHost, gameViewModel)
+                }
+
+                if (newPhase == DuelPhase.FINISHED && !uiState.resultSaved) {
+                    uiState = uiState.copy(resultSaved = true)
+                    repository.cleanupDisconnectHandler()
+                    saveResult(room, isHost)
+                }
+            }
+        }
+    }
+
+    private suspend fun saveResult(room: DuelRoom, isHost: Boolean) {
+        val me = if (isHost) room.host else room.guest
+        val opponent = if (isHost) room.guest else room.host
+        val difficulty = runCatching {
+            DifficultyPreset.valueOf(room.config.difficultyName)
+        }.getOrDefault(DifficultyPreset.MEDIUM)
+
+        if (me != null && opponent != null) {
+            duelDao.insertDuelResult(
+                DuelResultEntity(
+                    myName = me.name,
+                    opponentName = opponent.name,
+                    myScore = me.score,
+                    myHits = me.hits,
+                    myMisses = me.misses,
+                    opponentScore = opponent.score,
+                    opponentHits = opponent.hits,
+                    opponentMisses = opponent.misses,
+                    difficulty = difficulty
+                )
+            )
+        }
+    }
+
+    private fun startLocalTurn(room: DuelRoom, isHost: Boolean, gameViewModel: GameViewModel) {
+        val cfg = room.config
+        val duelSettings = GameSettings(
+            speed = cfg.speed,
+            maxBugAmount = cfg.maxBugAmount,
+            bonusInterval = cfg.bonusInterval,
+            roundDuration = cfg.turnDuration
+        )
+
+        gameViewModel.startDuelTurn(
+            duelSettings = duelSettings,
+            turnDurationSeconds = cfg.turnDuration,
+            seed = cfg.seed,
+            goldScore = cfg.goldScore
+        )
+
+        turnSyncJob?.cancel()
+        turnSyncJob = viewModelScope.launch {
+            while (isActive && !gameViewModel.isGameOver) {
+                delay(500L)
+                repository.updatePlayerProgress(
+                    roomCode = room.roomCode,
+                    isHost = isHost,
+                    score = gameViewModel.score,
+                    hits = gameViewModel.hits,
+                    misses = gameViewModel.misses,
+                    timeLeft = gameViewModel.timeLeft
+                )
+            }
+
+            if (gameViewModel.isGameOver) {
+                repository.finishTurn(
+                    roomCode = room.roomCode,
+                    isHost = isHost,
+                    finalScore = gameViewModel.score,
+                    finalHits = gameViewModel.hits,
+                    finalMisses = gameViewModel.misses
+                )
+            }
+        }
+    }
+
+    fun leaveOrAbortDuel(gameViewModel: GameViewModel) {
+        val currentRoom = uiState.roomCode
+        val wasHost = uiState.isHost
+        val isActive = uiState.isMatchActive
+
+        turnSyncJob?.cancel()
+        roomObserverJob?.cancel()
+        turnStartedForStatus = null
+        gameViewModel.resetGame(keepDuelConfig = false)
+
+        viewModelScope.launch {
+            if (currentRoom.isNotEmpty() && isActive) {
+                runCatching { repository.abortRoom(currentRoom, wasHost) }
+            } else {
+                repository.cleanupDisconnectHandler()
+            }
+            uiState = DuelUiState()
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        turnSyncJob?.cancel()
+        roomObserverJob?.cancel()
+        repository.cleanupDisconnectHandler()
+    }
+}

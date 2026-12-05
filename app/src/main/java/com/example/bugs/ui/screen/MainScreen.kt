@@ -24,13 +24,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.bugs.R
 import com.example.bugs.data.repository.rememberGameSettings
+import com.example.bugs.duel.DuelViewModel
 import com.example.bugs.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
+import org.koin.dsl.module
 
 @Composable
 fun MainScreen(
-    mainViewModel: MainViewModel = koinViewModel()
+    mainViewModel: MainViewModel = koinViewModel(),
+    duelViewModel: DuelViewModel = koinViewModel(),
 ) {
     val tabIcons = listOf(
         R.drawable.auth,
@@ -40,6 +43,7 @@ fun MainScreen(
         R.drawable.game,
         R.drawable.leaderboard,
         R.drawable.game,
+        R.drawable.game,
     )
     val tabTitles = stringArrayResource(R.array.tabs)
     val pagerState = rememberPagerState(pageCount = { tabIcons.size })
@@ -47,14 +51,25 @@ fun MainScreen(
 
     val currentPlayer by mainViewModel.currentPlayer
     val gameSettings = rememberGameSettings()
+    val isDuelActive = duelViewModel.uiState.isMatchActive
+
+    val disableSwipe = pagerState.currentPage == 4 || (pagerState.currentPage == 7 && isDuelActive)
 
     Scaffold(
         topBar = {
-            TabRow(selectedTabIndex = pagerState.currentPage) {
+            TabRow(
+                selectedTabIndex = pagerState.currentPage
+            ) {
                 tabIcons.forEachIndexed { i, iconRes ->
+                    val tabEnabled = !(i == 1 && isDuelActive)
                     Tab(
                         selected = pagerState.currentPage == i,
-                        onClick = { scope.launch { pagerState.animateScrollToPage(i) } },
+                        onClick = {
+                            if (tabEnabled) {
+                                scope.launch { pagerState.animateScrollToPage(i) }
+                            }
+                        },
+                        enabled = tabEnabled,
                         icon = {
                             Icon(
                                 painter = painterResource(iconRes),
@@ -69,6 +84,7 @@ fun MainScreen(
     ) { padding ->
         HorizontalPager(
             state = pagerState,
+            userScrollEnabled = !disableSwipe,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
@@ -87,6 +103,11 @@ fun MainScreen(
                 4 -> GameScreen(gameSettings, currentPlayer)
                 5 -> TabContentWithTitle(tabTitles[4]) { LeaderboardScreen() }
                 6 -> TabContentWithTitle("Тест сети") { ConnectionTestScreen() }
+                7 -> TabContentWithTitle("Сетевая Дуэль") { DuelScreen(
+                    duelViewModel = duelViewModel,
+                    currentPlayer = currentPlayer,
+                    currentSettings = gameSettings.value
+                ) }
             }
         }
     }

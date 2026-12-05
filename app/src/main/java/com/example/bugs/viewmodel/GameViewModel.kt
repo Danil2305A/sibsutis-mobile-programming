@@ -73,6 +73,22 @@ class GameViewModel(val goldRateProvider: GoldRateProvider) : ViewModel() {
     private var tiltX = 0f
     private var tiltY = 0f
 
+    private var fixedGoldScore: Int? = null
+
+    private var rng: Random = Random.Default
+
+    fun startDuelTurn(
+        duelSettings: GameSettings,
+        turnDurationSeconds: Int,
+        seed: Long,
+        goldScore: Int
+    ) {
+        rng = Random(seed)
+        fixedGoldScore = goldScore
+        config = duelSettings.copy(roundDuration = turnDurationSeconds)
+        resetGame(keepDuelConfig = true)
+    }
+
     fun applySettings(newConfig: GameSettings) {
         val durationChanged = newConfig.roundDuration != config.roundDuration
         val bonusIntervalChanged = newConfig.bonusInterval != config.bonusInterval
@@ -101,7 +117,7 @@ class GameViewModel(val goldRateProvider: GoldRateProvider) : ViewModel() {
     }
 
     private fun getRandomBugType(): BugType {
-        val r = Random.nextFloat()
+        val r = rng.nextFloat()
         var acc = 0f
 
         BugType.entries.forEach { type ->
@@ -118,8 +134,8 @@ class GameViewModel(val goldRateProvider: GoldRateProvider) : ViewModel() {
     }
 
     private fun spawnBonus() {
-        bonusX = Random.nextFloat() * (fieldWidth - bonusSize)
-        bonusY = Random.nextFloat() * (fieldHeight - bonusSize)
+        bonusX = rng.nextFloat() * (fieldWidth - bonusSize)
+        bonusY = rng.nextFloat() * (fieldHeight - bonusSize)
         bonusVisible = true
         bonusLifeLeft = BONUS_LIFETIME_SECONDS
     }
@@ -132,11 +148,11 @@ class GameViewModel(val goldRateProvider: GoldRateProvider) : ViewModel() {
 
         val bug = Bug(
             id = nextId++,
-            x = Random.nextFloat() * (fieldWidth - type.size),
-            y = Random.nextFloat() * (fieldHeight - type.size),
-            velocityX = (Random.nextFloat() - 0.5f) * 2f *
+            x = rng.nextFloat() * (fieldWidth - type.size),
+            y = rng.nextFloat() * (fieldHeight - type.size),
+            velocityX = (rng.nextFloat() - 0.5f) * 2f *
                     Bug.BASE_SPEED * type.baseSpeed * config.speed,
-            velocityY = (Random.nextFloat() - 0.5f) * 2f *
+            velocityY = (rng.nextFloat() - 0.5f) * 2f *
                     Bug.BASE_SPEED * type.baseSpeed * config.speed,
             type = type
         )
@@ -157,11 +173,11 @@ class GameViewModel(val goldRateProvider: GoldRateProvider) : ViewModel() {
         val type = BugType.GOLD
         val bug = Bug(
             id = nextId++,
-            x = Random.nextFloat() * (fieldWidth - type.size),
-            y = Random.nextFloat() * (fieldHeight - type.size),
-            velocityX = (Random.nextFloat() - 0.5f) * 2f *
+            x = rng.nextFloat() * (fieldWidth - type.size),
+            y = rng.nextFloat() * (fieldHeight - type.size),
+            velocityX = (rng.nextFloat() - 0.5f) * 2f *
                     Bug.BASE_SPEED * type.baseSpeed * config.speed,
-            velocityY = (Random.nextFloat() - 0.5f) * 2f *
+            velocityY = (rng.nextFloat() - 0.5f) * 2f *
                     Bug.BASE_SPEED * type.baseSpeed * config.speed,
             type = type
         )
@@ -183,6 +199,8 @@ class GameViewModel(val goldRateProvider: GoldRateProvider) : ViewModel() {
     }
 
     private fun calculateGoldBugScore(): Int {
+        fixedGoldScore?.let { return it }
+
         val rate = goldRateProvider.getLastKnownRate()
             ?: return defaultGoldScore
 
@@ -268,7 +286,12 @@ class GameViewModel(val goldRateProvider: GoldRateProvider) : ViewModel() {
         }
     }
 
-    fun resetGame() {
+    fun resetGame(keepDuelConfig: Boolean = false) {
+        if (!keepDuelConfig) {
+            rng = Random.Default
+            fixedGoldScore = null
+        }
+
         bugs.clear()
         score = 0
         hits = 0
@@ -289,7 +312,9 @@ class GameViewModel(val goldRateProvider: GoldRateProvider) : ViewModel() {
         goldBugTimer = GOLD_BUG_INTERVAL_SECONDS
         goldBugId = null
 
-        preloadGoldRate()
+        if (!keepDuelConfig) {
+            preloadGoldRate()
+        }
     }
 
     companion object {

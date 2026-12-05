@@ -58,9 +58,6 @@ fun GameScreen(
     settings: MutableState<GameSettings>,
     currentPlayer: PlayerEntity?
 ) {
-    val view = LocalView.current
-    val context = LocalContext.current
-
     val viewModel: GameViewModel = koinViewModel()
     val repository: PlayerRepository = koinInject()
 
@@ -125,6 +122,14 @@ fun GameScreen(
         )
         viewModel.markScoreSaved()
     }
+
+    GameField(viewModel)
+}
+
+@Composable
+fun GameField(viewModel: GameViewModel, modifier: Modifier = Modifier, showGameOverDialog: Boolean = true) {
+    val view = LocalView.current
+    val context = LocalContext.current
 
     val sensorManager = remember {
         context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
@@ -204,11 +209,6 @@ fun GameScreen(
         }
     }
 
-    GameField(viewModel)
-}
-
-@Composable
-fun GameField(viewModel: GameViewModel, modifier: Modifier = Modifier) {
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -316,7 +316,7 @@ fun GameField(viewModel: GameViewModel, modifier: Modifier = Modifier) {
                 }
             }
 
-            if (viewModel.isGameOver) {
+            if (showGameOverDialog && viewModel.isGameOver) {
                 GameOverDialog(viewModel)
             }
         }
@@ -325,6 +325,7 @@ fun GameField(viewModel: GameViewModel, modifier: Modifier = Modifier) {
 
 @Composable
 fun GameOverDialog(viewModel: GameViewModel) {
+
     AlertDialog(
         onDismissRequest = { },
         title = { Text("Игра окончена") },

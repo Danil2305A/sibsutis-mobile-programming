@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "1095650784661",
+    "firebase_url": "https://sibsutis-mobile-bugs-app-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "sibsutis-mobile-bugs-app",
+    "storage_bucket": "sibsutis-mobile-bugs-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1095650784661:android:7449f2cd49f7326f49329c",
+        "android_client_info": {
+          "package_name": "com.example.bugs"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB8ruBmXy9KXbq68NvMPBdZgTugIzCIwJc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
