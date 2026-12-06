@@ -42,9 +42,10 @@ fun MainScreen(
         R.drawable.authors,
         R.drawable.game,
         R.drawable.leaderboard,
-        R.drawable.game,
-        R.drawable.game,
+        R.drawable.leaderboard, // 6: История дуэлей
+        R.drawable.game,        // 7: Сетевая дуэль
     )
+
     val tabTitles = stringArrayResource(R.array.tabs)
     val pagerState = rememberPagerState(pageCount = { tabIcons.size })
     val scope = rememberCoroutineScope()
@@ -102,7 +103,7 @@ fun MainScreen(
                 3 -> TabContentWithTitle(tabTitles[3]) { AuthorsScreen() }
                 4 -> GameScreen(gameSettings, currentPlayer)
                 5 -> TabContentWithTitle(tabTitles[4]) { LeaderboardScreen() }
-                6 -> TabContentWithTitle("Тест сети") { ConnectionTestScreen() }
+                6 -> TabContentWithTitle("История дуэлей") { DuelHistoryScreen() }
                 7 -> TabContentWithTitle("Сетевая Дуэль") { DuelScreen(
                     duelViewModel = duelViewModel,
                     currentPlayer = currentPlayer,
