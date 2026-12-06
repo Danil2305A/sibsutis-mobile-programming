@@ -117,7 +117,8 @@ class DuelRepository {
         score: Int,
         hits: Int,
         misses: Int,
-        timeLeft: Int
+        timeLeft: Int,
+        fieldSnapshot: DuelFieldSnapshot,
     ) {
         val role = PlayerRole.fromIsHost(isHost)
 
@@ -125,7 +126,8 @@ class DuelRepository {
             "${role.key}/score" to score,
             "${role.key}/hits" to hits,
             "${role.key}/misses" to misses,
-            "${role.key}/timeLeft" to timeLeft
+            "${role.key}/timeLeft" to timeLeft,
+            "liveField" to fieldSnapshot,
         )
         roomsRef.child(roomCode).updateChildren(updates)
     }

@@ -1,5 +1,6 @@
 package com.example.bugs.duel
 
+import androidx.compose.animation.core.snap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -215,14 +216,34 @@ class DuelViewModel(
         turnSyncJob?.cancel()
         turnSyncJob = viewModelScope.launch {
             while (isActive && !gameViewModel.isGameOver) {
-                delay(500L)
+                delay(120L)
+
+                val snapshot = DuelFieldSnapshot(
+                    fieldWidth = gameViewModel.fieldWidth,
+                    fieldHeight = gameViewModel.fieldHeight,
+                    bugs = gameViewModel.bugs.map { bug ->
+                        DuelBugSnapshot(
+                            id = bug.id,
+                            x = bug.x,
+                            y = bug.y,
+                            angle = bug.angle,
+                            typename = bug.type.name
+                        )
+                    },
+                    bonusVisible = gameViewModel.bonusVisible,
+                    bonusX = gameViewModel.bonusX,
+                    bonusY = gameViewModel.bonusY,
+                    tiltModeActive = gameViewModel.tiltModeActive,
+                )
+
                 repository.updatePlayerProgress(
                     roomCode = room.roomCode,
                     isHost = isHost,
                     score = gameViewModel.score,
                     hits = gameViewModel.hits,
                     misses = gameViewModel.misses,
-                    timeLeft = gameViewModel.timeLeft
+                    timeLeft = gameViewModel.timeLeft,
+                    fieldSnapshot = snapshot,
                 )
             }
 

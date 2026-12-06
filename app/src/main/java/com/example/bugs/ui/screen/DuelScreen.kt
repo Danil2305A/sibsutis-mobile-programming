@@ -1,12 +1,16 @@
 package com.example.bugs.ui.screen
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -27,13 +31,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.bugs.data.db.entity.PlayerEntity
+import com.example.bugs.data.model.BugType
 import com.example.bugs.data.model.DifficultyPreset
 import com.example.bugs.data.model.GameSettings
 import com.example.bugs.data.repository.GoldRateProvider
+import com.example.bugs.duel.DuelFieldSnapshot
 import com.example.bugs.duel.DuelPhase
 import com.example.bugs.duel.DuelUiState
 import com.example.bugs.duel.DuelViewModel
@@ -42,6 +55,7 @@ import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import kotlin.time.Duration.Companion.seconds
+import com.example.bugs.R
 
 @Composable
 fun DuelScreen(
@@ -275,41 +289,103 @@ private fun DuelOpponentTurnSection(
 ) {
     val room = state.room
     val opponent = if (state.isHost) room?.guest else room?.host
-    val me = if (state.isHost) room?.host else room?.guest
+    val liveField = room?.liveField ?: DuelFieldSnapshot()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = "Сейчас ходит: ${opponent?.name ?: "Соперник"}",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold
-        )
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+    val bugImages = BugType.entries.associateWith {
+        ImageBitmap.imageResource(it.imageRes)
+    }
+    val bonusImage = ImageBitmap.imageResource(R.drawable.bonus_tilt)
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Осталось времени: ${opponent?.timeLeft ?: 0} сек.")
-                Text("Текущий счёт соперника: ${opponent?.score ?: 0}")
-                Text("Попадания / промахи: ${opponent?.hits ?: 0} / ${opponent?.misses ?: 0}")
+                Column {
+                    Text(
+                        text = "Ходит: ${opponent?.name ?: "Соперник"}",
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Счёт: ${opponent?.score ?: 0} | Время: ${opponent?.timeLeft ?: 0}с",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                TextButton(onClick = onAbort) {
+                    Text("Прервать")
+                }
             }
         }
-        if (me?.finishedTurn == true) {
-            Text(
-                "Ваш результат: ${me.score} очков",
-                style = MaterialTheme.typography.titleMedium
-            )
-        }
-        OutlinedButton(onClick = onAbort) {
-            Text("Прервать матч")
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            val scaleX = constraints.maxWidth.toFloat() / liveField.fieldWidth.coerceAtLeast(1f)
+            val scaleY = constraints.maxHeight.toFloat() / liveField.fieldHeight.coerceAtLeast(1f)
+            val scale = minOf(scaleX, scaleY)
+
+            val canvasWidthDp = with(LocalDensity.current) { (liveField.fieldWidth * scale).toDp() }
+            val canvasHeightDp = with(LocalDensity.current) { (liveField.fieldHeight * scale).toDp() }
+
+            Canvas(
+                modifier = Modifier
+                    .size(width = canvasWidthDp, height = canvasHeightDp)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                liveField.bugs.forEach { bugSnap ->
+                    val type = runCatching { BugType.valueOf(bugSnap.typename) }
+                        .getOrDefault(BugType.NORMAL)
+                    val half = type.size / 2f
+                    val centerX = (bugSnap.x + half) * scale
+                    val centerY = (bugSnap.y + half) * scale
+                    val sizePx = type.size * scale
+                    val halfPx = sizePx / 2f
+
+                    withTransform({
+                        translate(left = centerX, top = centerY)
+                        rotate(degrees = bugSnap.angle, pivot = Offset.Zero)
+                    }) {
+                        drawImage(
+                            image = bugImages.getValue(type),
+                            dstOffset = IntOffset((-halfPx).toInt(), (-halfPx).toInt()),
+                            dstSize = IntSize(sizePx.toInt(), sizePx.toInt())
+                        )
+                    }
+                }
+
+                if (liveField.bonusVisible) {
+                    val bonusSize = 120f
+                    val centerX = (liveField.bonusX + bonusSize / 2f) * scale
+                    val centerY = (liveField.bonusY + bonusSize / 2f) * scale
+                    val sizePx = bonusSize * scale
+                    val halfPx = sizePx / 2f
+
+                    withTransform({
+                        translate(left = centerX, top = centerY)
+                        rotate(degrees = -25f, pivot = Offset.Zero)
+                    }) {
+                        drawImage(
+                            image = bonusImage,
+                            dstOffset = IntOffset((-halfPx).toInt(), (-halfPx).toInt()),
+                            dstSize = IntSize(sizePx.toInt(), sizePx.toInt())
+                        )
+                    }
+                }
+            }
         }
     }
 }
+
 
 @Composable
 private fun DuelFinishedSection(
