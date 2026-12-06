@@ -47,6 +47,7 @@ import com.example.bugs.data.model.BugType
 import com.example.bugs.data.model.DifficultyPreset
 import com.example.bugs.data.model.GameSettings
 import com.example.bugs.data.repository.PlayerRepository
+import com.example.bugs.ui.components.GameLoopEffect
 import com.example.bugs.viewmodel.GameViewModel
 import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
@@ -73,35 +74,7 @@ fun GameScreen(
         viewModel.preloadGoldRate()
     }
 
-    LaunchedEffect(Unit) {
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { now ->
-                if (lastNanos != 0L) {
-                    val dtSeconds = (now - lastNanos) / 1_000_000_000f
-                    val dt = dtSeconds * 60f
-                    viewModel.updatePositions(dt)
-                }
-                lastNanos = now
-            }
-        }
-    }
-
-    val spawnInterval = 0.5.seconds
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(spawnInterval)
-            viewModel.spawnBug()
-        }
-    }
-
-    val delayDuration = 1.seconds
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(delayDuration)
-            viewModel.tick()
-        }
-    }
+    GameLoopEffect(viewModel, !viewModel.isGameOver)
 
     LaunchedEffect(viewModel.isGameOver, currentPlayer?.id) {
         if (!viewModel.isGameOver) return@LaunchedEffect

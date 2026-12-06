@@ -61,6 +61,7 @@ import org.koin.compose.koinInject
 import kotlin.time.Duration.Companion.seconds
 import com.example.bugs.R
 import com.example.bugs.duel.DuelBugSnapshot
+import com.example.bugs.ui.components.GameLoopEffect
 
 @Composable
 fun DuelScreen(
@@ -257,32 +258,7 @@ private fun DuelMyTurnSection(
     gameViewModel: GameViewModel,
     onSurrender: () -> Unit
 ) {
-    LaunchedEffect(Unit) {
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { now ->
-                if (lastNanos != 0L) {
-                    val dt = ((now - lastNanos) / 1_000_000_000f) * 60f
-                    gameViewModel.updatePositions(dt)
-                }
-                lastNanos = now
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(0.5.seconds)
-            gameViewModel.spawnBug()
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1.seconds)
-            gameViewModel.tick()
-        }
-    }
+    GameLoopEffect(gameViewModel)
 
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(
