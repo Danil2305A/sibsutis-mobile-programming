@@ -188,6 +188,9 @@ class GameViewModel(val goldRateProvider: GoldRateProvider) : ViewModel() {
     fun updatePositions(dt: Float) {
         if (isGameOver) return;
         bugs.forEach { bug ->
+            val prevX = bug.x
+            val prevY = bug.y
+
             if (tiltModeActive) {
                 bug.x += tiltX * TILT_FORCE * dt
                 bug.y += tiltY * TILT_FORCE * dt
@@ -195,6 +198,7 @@ class GameViewModel(val goldRateProvider: GoldRateProvider) : ViewModel() {
 
             bug.move(dt)
             bug.handleBoundsCollision(fieldWidth, fieldHeight)
+            bug.updateAngle(bug.x - prevX, bug.y - prevY)
         }
     }
 

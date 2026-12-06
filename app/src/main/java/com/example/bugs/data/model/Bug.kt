@@ -23,32 +23,55 @@ class Bug(
     @get:DrawableRes
     val imageRes: Int get() = type.imageRes
 
-    val angle: Float
-        get() = Math.toDegrees(
-            atan2(velocityY.toDouble(), velocityX.toDouble())
-        ).toFloat() + 90f
+    var angle: Float = computeAngle(velocityX, velocityY)
+        private set
+
+    fun updateAngle(deltaX: Float, deltaY: Float) {
+        val distSq = deltaX * deltaX + deltaY * deltaY
+        if (distSq > MIN_DISPLACEMENT_SQ) {
+            angle = computeAngle(deltaX, deltaY)
+        }
+    }
 
     fun move(dt: Float) {
         x += velocityX * dt
         y += velocityY * dt
+
+        updateAngle(velocityX * dt, velocityY * dt)
     }
 
     fun handleBoundsCollision(
         fieldWidth: Float,
         fieldHeight: Float
     ) {
-        if (x <= 0f || x >= fieldWidth - size) {
-            velocityX = -velocityX
-            x = x.coerceIn(0f, (fieldWidth - size).coerceAtLeast(0f))
+        val maxX = (fieldWidth - size).coerceAtLeast(0f)
+        val maxY = (fieldHeight - size).coerceAtLeast(0f)
+
+        if (x <= 0f) {
+            x = 0f
+            if (velocityX < 0f) velocityX = -velocityX
+        } else if (x >= maxX) {
+            x = maxX
+            if (velocityX > 0f) velocityX = -velocityX
         }
-        if (y <= 0f || y >= fieldHeight - size) {
-            velocityY = -velocityY
-            y = y.coerceIn(0f, (fieldHeight - size).coerceAtLeast(0f))
+
+        if (y <= 0f) {
+            y = 0f
+            if (velocityY < 0f) velocityY = -velocityY
+        } else if (y >= maxY) {
+            y = maxY
+            if (velocityY > 0f) velocityY = -velocityY
         }
     }
+
 
     companion object {
         const val FIELD_HEIGHT = 1000f
         const val BASE_SPEED = 1f
+
+        private const val MIN_DISPLACEMENT_SQ = 0.04f
+
+        private fun computeAngle(dx: Float, dy: Float): Float =
+            Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat() + 90f
     }
 }
