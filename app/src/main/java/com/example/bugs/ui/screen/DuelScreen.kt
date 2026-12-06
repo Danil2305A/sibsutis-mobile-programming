@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -284,6 +285,30 @@ private fun DuelMyTurnSection(
     }
 }
 
+private object OpponentTurnConfig {
+    const val INTERPOLATION_DURATION_MS = 140
+    const val FULL_CIRCLE_DEGREES = 360f
+    const val HALF_CIRCLE_DEGREES = 180f
+    const val ANGLE_WRAP_OFFSET = 540f
+    const val BONUS_SIZE = 120f
+    const val BONUS_ROTATION_DEGREES = -25f
+    const val MIN_FIELD_DIMENSION = 1f
+
+    val HeaderHorizontalPadding = 16.dp
+    val HeaderVerticalPadding = 8.dp
+    val FieldBorderWidth = 1.dp
+}
+
+private fun DuelBugSnapshot.interpolateTo(target: DuelBugSnapshot, t: Float): DuelBugSnapshot {
+    val deltaAngle = ((target.angle - angle + OpponentTurnConfig.ANGLE_WRAP_OFFSET) %
+            OpponentTurnConfig.FULL_CIRCLE_DEGREES) - OpponentTurnConfig.HALF_CIRCLE_DEGREES
+    return target.copy(
+        x = x + (target.x - x) * t,
+        y = y + (target.y - y) * t,
+        angle = angle + deltaAngle * t
+    )
+}
+
 @Composable
 private fun DuelOpponentTurnSection(
     state: DuelUiState,
@@ -293,6 +318,96 @@ private fun DuelOpponentTurnSection(
     val opponent = if (state.isHost) room?.guest else room?.host
     val liveField = room?.liveField ?: DuelFieldSnapshot()
 
+    val interpolatedBugs = rememberInterpolatedBugs(liveField)
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        OpponentTurnHeader(
+            opponentName = opponent?.name ?: "Соперник",
+            score = opponent?.score ?: 0,
+            timeLeft = opponent?.timeLeft ?: 0,
+            onAbort = onAbort
+        )
+
+        OpponentLiveField(
+            liveField = liveField,
+            bugs = interpolatedBugs,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun rememberInterpolatedBugs(liveField: DuelFieldSnapshot): List<DuelBugSnapshot> {
+    var prevBugs by remember { mutableStateOf<Map<Long, DuelBugSnapshot>>(emptyMap()) }
+    var currBugs by remember { mutableStateOf<Map<Long, DuelBugSnapshot>>(emptyMap()) }
+    val progress = remember { Animatable(1f) }
+
+    LaunchedEffect(liveField.timestamp) {
+        if (liveField.timestamp == 0L) return@LaunchedEffect
+        val currentT = progress.value
+        prevBugs = currBugs.mapValues { (id, target) ->
+            (prevBugs[id] ?: target).interpolateTo(target, currentT)
+        }
+        currBugs = liveField.bugs.associateBy { it.id }
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = OpponentTurnConfig.INTERPOLATION_DURATION_MS,
+                easing = LinearEasing
+            )
+        )
+    }
+
+    val t = progress.value
+    return currBugs.values.map { target ->
+        (prevBugs[target.id] ?: target).interpolateTo(target, t)
+    }
+}
+
+@Composable
+private fun OpponentTurnHeader(
+    opponentName: String,
+    score: Int,
+    timeLeft: Int,
+    onAbort: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = OpponentTurnConfig.HeaderHorizontalPadding,
+                    vertical = OpponentTurnConfig.HeaderVerticalPadding
+                ),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(text = "Ходит: $opponentName", fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Счёт: $score | Время: ${timeLeft}с",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            TextButton(onClick = onAbort) {
+                Text("Прервать")
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpponentLiveField(
+    liveField: DuelFieldSnapshot,
+    bugs: List<DuelBugSnapshot>,
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
     val bugImages = remember {
         BugType.entries.associateWith {
@@ -303,127 +418,75 @@ private fun DuelOpponentTurnSection(
         ImageBitmap.imageResource(context.resources, R.drawable.bonus_tilt)
     }
 
-    var prevBugs by remember { mutableStateOf<Map<Long, DuelBugSnapshot>>(emptyMap()) }
-    var currBugs by remember { mutableStateOf<Map<Long, DuelBugSnapshot>>(emptyMap()) }
-    val progress = remember { Animatable(1f) }
+    BoxWithConstraints(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        val safeWidth = liveField.fieldWidth.coerceAtLeast(OpponentTurnConfig.MIN_FIELD_DIMENSION)
+        val safeHeight = liveField.fieldHeight.coerceAtLeast(OpponentTurnConfig.MIN_FIELD_DIMENSION)
+        val scale = minOf(constraints.maxWidth / safeWidth, constraints.maxHeight / safeHeight)
 
-    LaunchedEffect(liveField.timestamp) {
-        if (liveField.timestamp == 0L) return@LaunchedEffect
-        val currentT = progress.value
-        prevBugs = currBugs.mapValues { (id, target) ->
-            val start = prevBugs[id] ?: target
-            val deltaAngle = ((target.angle - start.angle + 540f) % 360f) - 180f
-            target.copy(
-                x = start.x + (target.x - start.x) * currentT,
-                y = start.y + (target.y - start.y) * currentT,
-                angle = start.angle + deltaAngle * currentT
-            )
-        }
-        currBugs = liveField.bugs.associateBy { it.id }
-        progress.snapTo(0f)
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 140, easing = LinearEasing)
-        )
-    }
+        val density = LocalDensity.current
+        val canvasWidthDp = with(density) { (liveField.fieldWidth * scale).toDp() }
+        val canvasHeightDp = with(density) { (liveField.fieldHeight * scale).toDp() }
 
-    val t = progress.value
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        Surface(
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Ходит: ${opponent?.name ?: "Соперник"}",
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Счёт: ${opponent?.score ?: 0} | Время: ${opponent?.timeLeft ?: 0}с",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                TextButton(onClick = onAbort) {
-                    Text("Прервать")
-                }
-            }
-        }
-
-        BoxWithConstraints(
+        Canvas(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            contentAlignment = Alignment.Center
+                .size(width = canvasWidthDp, height = canvasHeightDp)
+                .border(OpponentTurnConfig.FieldBorderWidth, MaterialTheme.colorScheme.outlineVariant)
         ) {
-            val scaleX = constraints.maxWidth.toFloat() / liveField.fieldWidth.coerceAtLeast(1f)
-            val scaleY = constraints.maxHeight.toFloat() / liveField.fieldHeight.coerceAtLeast(1f)
-            val scale = minOf(scaleX, scaleY)
+            bugs.forEach { bug ->
+                val type = runCatching { BugType.valueOf(bug.typename) }.getOrDefault(BugType.NORMAL)
+                drawRotatedSprite(
+                    image = bugImages.getValue(type),
+                    x = bug.x,
+                    y = bug.y,
+                    size = type.size,
+                    angle = bug.angle,
+                    scale = scale
+                )
+            }
 
-            val canvasWidthDp = with(LocalDensity.current) { (liveField.fieldWidth * scale).toDp() }
-            val canvasHeightDp = with(LocalDensity.current) { (liveField.fieldHeight * scale).toDp() }
-
-            Canvas(
-                modifier = Modifier
-                    .size(width = canvasWidthDp, height = canvasHeightDp)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                currBugs.values.forEach { target ->
-                    val start = prevBugs[target.id] ?: target
-                    val interpX = start.x + (target.x - start.x) * t
-                    val interpY = start.y + (target.y - start.y) * t
-                    val deltaAngle = ((target.angle - start.angle + 540f) % 360f) - 180f
-                    val interpAngle = start.angle + deltaAngle * t
-
-                    val type = runCatching { BugType.valueOf(target.typename) }
-                        .getOrDefault(BugType.NORMAL)
-                    val half = type.size / 2f
-                    val centerX = (interpX + half) * scale
-                    val centerY = (interpY + half) * scale
-                    val sizePx = type.size * scale
-                    val halfPx = sizePx / 2f
-
-                    withTransform({
-                        translate(left = centerX, top = centerY)
-                        rotate(degrees = interpAngle, pivot = Offset.Zero)
-                    }) {
-                        drawImage(
-                            image = bugImages.getValue(type),
-                            dstOffset = IntOffset((-halfPx).toInt(), (-halfPx).toInt()),
-                            dstSize = IntSize(sizePx.toInt(), sizePx.toInt())
-                        )
-                    }
-                }
-
-                if (liveField.bonusVisible) {
-                    val bonusSize = 120f
-                    val centerX = (liveField.bonusX + bonusSize / 2f) * scale
-                    val centerY = (liveField.bonusY + bonusSize / 2f) * scale
-                    val sizePx = bonusSize * scale
-                    val halfPx = sizePx / 2f
-
-                    withTransform({
-                        translate(left = centerX, top = centerY)
-                        rotate(degrees = -25f, pivot = Offset.Zero)
-                    }) {
-                        drawImage(
-                            image = bonusImage,
-                            dstOffset = IntOffset((-halfPx).toInt(), (-halfPx).toInt()),
-                            dstSize = IntSize(sizePx.toInt(), sizePx.toInt())
-                        )
-                    }
-                }
+            if (liveField.bonusVisible) {
+                drawRotatedSprite(
+                    image = bonusImage,
+                    x = liveField.bonusX,
+                    y = liveField.bonusY,
+                    size = OpponentTurnConfig.BONUS_SIZE,
+                    angle = OpponentTurnConfig.BONUS_ROTATION_DEGREES,
+                    scale = scale
+                )
             }
         }
     }
 }
+
+private fun DrawScope.drawRotatedSprite(
+    image: ImageBitmap,
+    x: Float,
+    y: Float,
+    size: Float,
+    angle: Float,
+    scale: Float
+) {
+    val half = size / 2f
+    val centerX = (x + half) * scale
+    val centerY = (y + half) * scale
+    val sizePx = size * scale
+    val halfPx = sizePx / 2f
+
+    withTransform({
+        translate(left = centerX, top = centerY)
+        rotate(degrees = angle, pivot = Offset.Zero)
+    }) {
+        drawImage(
+            image = image,
+            dstOffset = IntOffset((-halfPx).toInt(), (-halfPx).toInt()),
+            dstSize = IntSize(sizePx.toInt(), sizePx.toInt())
+        )
+    }
+}
+
 
 
 @Composable
