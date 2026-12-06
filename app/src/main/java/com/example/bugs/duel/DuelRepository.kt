@@ -221,4 +221,39 @@ class DuelRepository {
         connRef.onDisconnect().setValue(false)
         activeDisconnectRef = connRef
     }
+
+    fun observeOwnConnection(): Flow<Boolean> = callbackFlow {
+        val connectedRef = Firebase.database.getReference(".info/connected")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                trySend(snapshot.getValue(Boolean::class.java) ?: false)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                trySend(false)
+            }
+        }
+        connectedRef.addValueEventListener(listener)
+        awaitClose { connectedRef.removeEventListener(listener) }
+    }
+
+    suspend fun restoreConnection(roomCode: String, isHost: Boolean) {
+        val role = PlayerRole.fromIsHost(isHost)
+        registerDisconnectHandler(roomCode, isHost)
+        roomsRef.child(roomCode).updateChildren(
+            mapOf("${role.key}/connected" to true)
+        ).await()
+    }
+
+    suspend fun claimTechnicalWin(roomCode: String, winnerIsHost: Boolean) {
+        val winnerRole = PlayerRole.fromIsHost(winnerIsHost).key
+        cleanupDisconnectHandler()
+        roomsRef.child(roomCode).updateChildren(
+            mapOf(
+                "status" to DuelStatus.FINISHED,
+                "winnerRole" to winnerRole,
+                "liveField" to DuelFieldSnapshot()
+            )
+        ).await()
+    }
 }

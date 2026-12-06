@@ -108,8 +108,7 @@ fun DuelScreen(
             onCancel = { duelViewModel.leaveOrAbortDuel(gameViewModel) }
         )
         DuelPhase.MY_TURN -> DuelMyTurnSection(
-            roomCode = state.roomCode,
-            countdownSeconds = state.countdownSeconds,
+            state = state,
             gameViewModel = gameViewModel,
             onSurrender = { duelViewModel.leaveOrAbortDuel(gameViewModel) }
         )
@@ -257,12 +256,12 @@ private fun DuelWaitingSection(
 
 @Composable
 private fun DuelMyTurnSection(
-    roomCode: String,
-    countdownSeconds: Int,
+    state: DuelUiState,
     gameViewModel: GameViewModel,
     onSurrender: () -> Unit
 ) {
-    GameLoopEffect(gameViewModel, isRunning = countdownSeconds == 0)
+    val isGameRunning = state.countdownSeconds == 0 && !state.isPausedByConnection
+    GameLoopEffect(gameViewModel, isRunning = isGameRunning)
 
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(
@@ -276,7 +275,7 @@ private fun DuelMyTurnSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("ВАШ ХОД (Комната #$roomCode)", fontWeight = FontWeight.Bold)
+                Text("ВАШ ХОД (Комната #${state.roomCode})", fontWeight = FontWeight.Bold)
                 TextButton(onClick = onSurrender) {
                     Text("Сдаться")
                 }
@@ -288,33 +287,11 @@ private fun DuelMyTurnSection(
         ) {
             GameField(viewModel = gameViewModel, showGameOverDialog = false)
 
-            if (countdownSeconds > 0) {
-                Surface(
-                    color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.65f),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "Приготовьтесь!",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Text(
-                            text = "$countdownSeconds",
-                            style = MaterialTheme.typography.displayLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    }
-                }
-            }
+            ConnectionPauseOverlay(state = state)
         }
     }
 }
+
 
 
 private object OpponentTurnConfig {
@@ -360,15 +337,21 @@ private fun DuelOpponentTurnSection(
             onAbort = onAbort
         )
 
-        OpponentLiveField(
-            liveField = liveField,
-            bugs = interpolatedBugs,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-        )
+        ) {
+            OpponentLiveField(
+                liveField = liveField,
+                bugs = interpolatedBugs,
+                modifier = Modifier.fillMaxSize()
+            )
+            ConnectionPauseOverlay(state = state)
+        }
     }
 }
+
 
 @Composable
 private fun rememberInterpolatedBugs(liveField: DuelFieldSnapshot): List<DuelBugSnapshot> {
@@ -533,10 +516,16 @@ private fun DuelFinishedSection(
 
     val myScore = me?.score ?: 0
     val oppScore = opponent?.score ?: 0
-    val title = when {
-        myScore > oppScore -> "Победа!"
-        myScore < oppScore -> "Поражение"
-        else -> "Ничья!"
+
+    val myRoleKey = if (state.isHost) "host" else "guest"
+    val winnerRole = room?.winnerRole.orEmpty()
+
+    val (title, subtitle) = when {
+        winnerRole == myRoleKey -> "Техническая победа!" to "Соперник не вернулся в игру"
+        winnerRole.isNotEmpty() -> "Техническое поражение" to "Соединение не было восстановлено"
+        myScore > oppScore -> "Победа!" to null
+        myScore < oppScore -> "Поражение" to null
+        else -> "Ничья!" to null
     }
 
     val iAmReady = me?.rematchReady == true
@@ -556,6 +545,15 @@ private fun DuelFinishedSection(
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary
         )
+
+        subtitle?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -619,6 +617,49 @@ private fun DuelAbortedSection(
         Text(errorMessage ?: "Соединение с соперником потеряно.")
         Button(onClick = onBackToLobby) {
             Text("Вернуться в лобби")
+        }
+    }
+}
+
+@Composable
+private fun ConnectionPauseOverlay(state: DuelUiState) {
+    val message: Pair<String, String>? = when {
+        state.isSelfDisconnected ->
+            "Потеряно соединение" to "Восстановление связи с сервером..."
+        state.opponentReconnectSecondsLeft > 0 ->
+            "Соперник потерял сеть" to "Ожидание возврата: ${state.opponentReconnectSecondsLeft} сек."
+        state.countdownSeconds > 0 ->
+            "Приготовьтесь!" to "${state.countdownSeconds}"
+        else -> null
+    }
+
+    if (message != null) {
+        Surface(
+            color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.7f),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = message.first,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+                Text(
+                    text = message.second,
+                    style = if (state.countdownSeconds > 0)
+                        MaterialTheme.typography.displayLarge
+                    else
+                        MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+            }
         }
     }
 }

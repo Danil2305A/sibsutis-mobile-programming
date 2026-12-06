@@ -1,10 +1,11 @@
 package com.example.bugs.duel
 
-data class DuelRoom (
+data class DuelRoom(
     val roomCode: String = "",
     val status: String = DuelStatus.WAITING,
     val createdAt: Long = 0L,
     val matchNumber: Int = 1,
+    val winnerRole: String = "",
     val config: DuelConfig = DuelConfig(),
     val host: DuelPlayerState = DuelPlayerState(),
     val guest: DuelPlayerState? = null,
@@ -15,7 +16,7 @@ data class DuelConfig(
     val speed: Int = 5,
     val maxBugAmount: Int = 10,
     val bonusInterval: Int = 10,
-    val turnDuration: Int = 30, // roundDuration / 2
+    val turnDuration: Int = 30,
     val difficultyName: String = "NORMAL",
     val seed: Long = 0L,
     val goldScore: Int = 10,
