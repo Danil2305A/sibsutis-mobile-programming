@@ -4,6 +4,7 @@ data class DuelRoom (
     val roomCode: String = "",
     val status: String = DuelStatus.WAITING,
     val createdAt: Long = 0L,
+    val matchNumber: Int = 1,
     val config: DuelConfig = DuelConfig(),
     val host: DuelPlayerState = DuelPlayerState(),
     val guest: DuelPlayerState? = null,
@@ -28,6 +29,7 @@ data class DuelPlayerState(
     val misses: Int = 0,
     val timeLeft: Int = 30,
     val finishedTurn: Boolean = false,
+    val rematchReady: Boolean = false,
 )
 
 object DuelStatus {

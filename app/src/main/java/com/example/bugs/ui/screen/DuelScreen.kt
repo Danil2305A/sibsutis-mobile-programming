@@ -109,6 +109,7 @@ fun DuelScreen(
         )
         DuelPhase.MY_TURN -> DuelMyTurnSection(
             roomCode = state.roomCode,
+            countdownSeconds = state.countdownSeconds,
             gameViewModel = gameViewModel,
             onSurrender = { duelViewModel.leaveOrAbortDuel(gameViewModel) }
         )
@@ -118,6 +119,7 @@ fun DuelScreen(
         )
         DuelPhase.FINISHED -> DuelFinishedSection(
             state = state,
+            onRematch = { duelViewModel.requestRematch() },
             onBackToLobby = { duelViewModel.leaveOrAbortDuel(gameViewModel) }
         )
         DuelPhase.ABORTED -> DuelAbortedSection(
@@ -256,10 +258,11 @@ private fun DuelWaitingSection(
 @Composable
 private fun DuelMyTurnSection(
     roomCode: String,
+    countdownSeconds: Int,
     gameViewModel: GameViewModel,
     onSurrender: () -> Unit
 ) {
-    GameLoopEffect(gameViewModel)
+    GameLoopEffect(gameViewModel, isRunning = countdownSeconds == 0)
 
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(
@@ -279,11 +282,40 @@ private fun DuelMyTurnSection(
                 }
             }
         }
-        Box(modifier = Modifier.weight(1f)) {
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
             GameField(viewModel = gameViewModel, showGameOverDialog = false)
+
+            if (countdownSeconds > 0) {
+                Surface(
+                    color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "Приготовьтесь!",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Text(
+                            text = "$countdownSeconds",
+                            style = MaterialTheme.typography.displayLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+            }
         }
     }
 }
+
 
 private object OpponentTurnConfig {
     const val INTERPOLATION_DURATION_MS = 140
@@ -492,6 +524,7 @@ private fun DrawScope.drawRotatedSprite(
 @Composable
 private fun DuelFinishedSection(
     state: DuelUiState,
+    onRematch: () -> Unit,
     onBackToLobby: () -> Unit
 ) {
     val room = state.room
@@ -506,6 +539,10 @@ private fun DuelFinishedSection(
         else -> "Ничья!"
     }
 
+    val iAmReady = me?.rematchReady == true
+    val oppReady = opponent?.rematchReady == true
+    val opponentConnected = opponent?.connected == true
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -514,8 +551,8 @@ private fun DuelFinishedSection(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = title,
-            style = MaterialTheme.typography.headlineLarge,
+            text = "Матч #${room?.matchNumber ?: 1}: $title",
+            style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary
         )
@@ -529,7 +566,30 @@ private fun DuelFinishedSection(
                 Text("${opponent?.name ?: "Соперник"}: $oppScore очков (попаданий: ${opponent?.hits ?: 0}, промахов: ${opponent?.misses ?: 0})")
             }
         }
+
+        if (oppReady && !iAmReady) {
+            Text(
+                text = "${opponent.name} предлагает реванш!",
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
         Button(
+            onClick = onRematch,
+            enabled = !iAmReady && opponentConnected,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                when {
+                    !opponentConnected -> "Соперник вышел из комнаты"
+                    iAmReady -> "Ожидание соперника..."
+                    else -> "Реванш (смена первого хода)"
+                }
+            )
+        }
+
+        OutlinedButton(
             onClick = onBackToLobby,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -537,6 +597,7 @@ private fun DuelFinishedSection(
         }
     }
 }
+
 
 @Composable
 private fun DuelAbortedSection(

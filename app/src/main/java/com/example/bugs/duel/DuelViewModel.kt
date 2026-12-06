@@ -1,6 +1,5 @@
 package com.example.bugs.duel
 
-import androidx.compose.animation.core.snap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.random.Random
+import kotlin.system.measureTimeMillis
 
 enum class DuelPhase {
     LOBBY,
@@ -34,7 +34,8 @@ data class DuelUiState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val room: DuelRoom? = null,
-    val resultSaved: Boolean = false
+    val savedMatchNumber: Int = 0,
+    val countdownSeconds: Int = 0
 ) {
     val isMatchActive: Boolean
         get() = phase == DuelPhase.WAITING_GUEST ||
@@ -52,7 +53,8 @@ class DuelViewModel(
 
     private var roomObserverJob: Job? = null
     private var turnSyncJob: Job? = null
-    private var turnStartedForStatus: String? = null
+    private var turnStartedKey: String? = null
+    private var rematchStartingForMatch: Int = 0
 
     fun createDuel(
         playerName: String,
@@ -124,6 +126,17 @@ class DuelViewModel(
         }
     }
 
+    fun requestRematch() {
+        val room = uiState.room ?: return
+        if (uiState.phase != DuelPhase.FINISHED) return
+
+        viewModelScope.launch {
+            runCatching {
+                repository.requestRematch(room.roomCode, uiState.isHost)
+            }
+        }
+    }
+
     private fun observeRoom(roomCode: String, isHost: Boolean, gameViewModel: GameViewModel) {
         roomObserverJob?.cancel()
         roomObserverJob = viewModelScope.launch {
@@ -144,6 +157,7 @@ class DuelViewModel(
                     uiState = uiState.copy(
                         phase = DuelPhase.ABORTED,
                         room = room,
+                        countdownSeconds = 0,
                         errorMessage = "Соперник отключился. Матч прерван."
                     )
                     return@collect
@@ -159,15 +173,25 @@ class DuelViewModel(
 
                 uiState = uiState.copy(phase = newPhase, room = room)
 
-                if (newPhase == DuelPhase.MY_TURN && turnStartedForStatus != room.status) {
-                    turnStartedForStatus = room.status
+                val turnKey = "${room.matchNumber}_${room.status}"
+                if (newPhase == DuelPhase.MY_TURN && turnStartedKey != turnKey) {
+                    turnStartedKey = turnKey
                     startLocalTurn(room, isHost, gameViewModel)
                 }
 
-                if (newPhase == DuelPhase.FINISHED && !uiState.resultSaved) {
-                    uiState = uiState.copy(resultSaved = true)
-                    repository.cleanupDisconnectHandler()
-                    saveResult(room, isHost)
+                if (newPhase == DuelPhase.FINISHED) {
+                    if (uiState.savedMatchNumber != room.matchNumber) {
+                        uiState = uiState.copy(savedMatchNumber = room.matchNumber)
+                        saveResult(room, isHost)
+                    }
+
+                    val bothReady = room.host.rematchReady && (room.guest?.rematchReady == true)
+                    if (bothReady && isHost && rematchStartingForMatch != room.matchNumber) {
+                        rematchStartingForMatch = room.matchNumber
+                        runCatching {
+                            repository.startRematch(room, Random.nextLong())
+                        }
+                    }
                 }
             }
         }
@@ -215,10 +239,16 @@ class DuelViewModel(
 
         turnSyncJob?.cancel()
         turnSyncJob = viewModelScope.launch {
+            for (sec in COUNTDOWN_START downTo 1) {
+                uiState = uiState.copy(countdownSeconds = sec)
+                delay(1_000L)
+            }
+            uiState = uiState.copy(countdownSeconds = 0)
+
             val targetIntervalInMs = 120L
 
             while (isActive && !gameViewModel.isGameOver) {
-                val elapsedMs = kotlin.system.measureTimeMillis {
+                val elapsedMs = measureTimeMillis {
                     val snapshot = DuelFieldSnapshot(
                         timestamp = System.currentTimeMillis(),
                         fieldWidth = gameViewModel.fieldWidth,
@@ -237,7 +267,6 @@ class DuelViewModel(
                         bonusY = gameViewModel.bonusY,
                         tiltModeActive = gameViewModel.tiltModeActive,
                     )
-
                     runCatching {
                         repository.updatePlayerProgress(
                             roomCode = room.roomCode,
@@ -255,11 +284,18 @@ class DuelViewModel(
                     delay(remainingDelay)
                 }
             }
-
             if (gameViewModel.isGameOver) {
+                val latestRoom = uiState.room
+                val opponentFinished = if (isHost) {
+                    latestRoom?.guest?.finishedTurn == true
+                } else {
+                    latestRoom?.host?.finishedTurn == true
+                }
+
                 repository.finishTurn(
                     roomCode = room.roomCode,
                     isHost = isHost,
+                    opponentFinished = opponentFinished,
                     finalScore = gameViewModel.score,
                     finalHits = gameViewModel.hits,
                     finalMisses = gameViewModel.misses,
@@ -267,17 +303,15 @@ class DuelViewModel(
             }
         }
     }
-
     fun leaveOrAbortDuel(gameViewModel: GameViewModel) {
         val currentRoom = uiState.roomCode
         val wasHost = uiState.isHost
         val isActive = uiState.isMatchActive
-
         turnSyncJob?.cancel()
         roomObserverJob?.cancel()
-        turnStartedForStatus = null
+        turnStartedKey = null
+        rematchStartingForMatch = 0
         gameViewModel.resetGame(keepDuelConfig = false)
-
         viewModelScope.launch {
             if (currentRoom.isNotEmpty() && isActive) {
                 runCatching { repository.abortRoom(currentRoom, wasHost) }
@@ -287,11 +321,13 @@ class DuelViewModel(
             uiState = DuelUiState()
         }
     }
-
     override fun onCleared() {
         super.onCleared()
         turnSyncJob?.cancel()
         roomObserverJob?.cancel()
         repository.cleanupDisconnectHandler()
+    }
+    companion object {
+        private const val COUNTDOWN_START = 3
     }
 }

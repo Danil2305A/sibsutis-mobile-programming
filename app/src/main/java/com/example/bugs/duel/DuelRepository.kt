@@ -135,12 +135,17 @@ class DuelRepository {
     suspend fun finishTurn(
         roomCode: String,
         isHost: Boolean,
+        opponentFinished: Boolean,
         finalScore: Int,
         finalHits: Int,
         finalMisses: Int,
     ) {
         val role = PlayerRole.fromIsHost(isHost)
-        val nextStatus = if (isHost) DuelStatus.GUEST_TURN else DuelStatus.FINISHED
+        val nextStatus = when {
+            opponentFinished -> DuelStatus.FINISHED
+            isHost -> DuelStatus.GUEST_TURN
+            else -> DuelStatus.HOST_TURN
+        }
 
         val updates = mapOf(
             "${role.key}/score" to finalScore,
@@ -152,6 +157,43 @@ class DuelRepository {
             "status" to nextStatus,
         )
         roomsRef.child(roomCode).updateChildren(updates).await()
+    }
+
+
+    suspend fun requestRematch(roomCode: String, isHost: Boolean) {
+        val role = PlayerRole.fromIsHost(isHost)
+        roomsRef.child(roomCode).updateChildren(
+            mapOf("${role.key}/rematchReady" to true)
+        ).await()
+    }
+
+    suspend fun startRematch(room: DuelRoom, newSeed: Long) {
+        val nextMatchNumber = room.matchNumber + 1
+        val firstTurnStatus = if (nextMatchNumber % 2 == 0) {
+            DuelStatus.GUEST_TURN
+        } else {
+            DuelStatus.HOST_TURN
+        }
+
+        val updates = mapOf(
+            "matchNumber" to nextMatchNumber,
+            "status" to firstTurnStatus,
+            "config/seed" to newSeed,
+            "liveField" to DuelFieldSnapshot(),
+            "host/score" to 0,
+            "host/hits" to 0,
+            "host/misses" to 0,
+            "host/timeLeft" to room.config.turnDuration,
+            "host/finishedTurn" to false,
+            "host/rematchReady" to false,
+            "guest/score" to 0,
+            "guest/hits" to 0,
+            "guest/misses" to 0,
+            "guest/timeLeft" to room.config.turnDuration,
+            "guest/finishedTurn" to false,
+            "guest/rematchReady" to false,
+        )
+        roomsRef.child(room.roomCode).updateChildren(updates).await()
     }
 
     suspend fun abortRoom(roomCode: String, isHost: Boolean) {
