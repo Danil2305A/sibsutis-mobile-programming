@@ -125,6 +125,18 @@ fun DuelScreen(
     }
 }
 
+private object DuelLobbyDimens {
+    val ScreenPadding = 20.dp
+    val SectionSpacing = 16.dp
+    val CardPadding = 16.dp
+    val CardItemSpacing = 8.dp
+}
+
+private object RoomCodeConstraints {
+    const val MIN_LENGTH = 4
+    const val MAX_LENGTH = 6
+}
+
 @Composable
 private fun DuelLobbySection(
     state: DuelUiState,
@@ -139,8 +151,11 @@ private fun DuelLobbySection(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            .padding(DuelLobbyDimens.ScreenPadding),
+        verticalArrangement = Arrangement.spacedBy(
+            space = DuelLobbyDimens.SectionSpacing,
+            alignment = Alignment.CenterVertically
+        ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
@@ -151,8 +166,8 @@ private fun DuelLobbySection(
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.padding(DuelLobbyDimens.CardPadding),
+                verticalArrangement = Arrangement.spacedBy(DuelLobbyDimens.CardItemSpacing)
             ) {
                 Text("Создать комнату", style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -171,13 +186,18 @@ private fun DuelLobbySection(
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.padding(DuelLobbyDimens.CardPadding),
+                verticalArrangement = Arrangement.spacedBy(DuelLobbyDimens.CardItemSpacing)
             ) {
                 Text("Войти по коду", style = MaterialTheme.typography.titleMedium)
                 OutlinedTextField(
                     value = joinCodeInput,
-                    onValueChange = { if (it.length <= 6) joinCodeInput = it.filter(Char::isDigit) },
+                    onValueChange = { input ->
+                        val digitsOnly = input.filter(Char::isDigit)
+                        if (digitsOnly.length <= RoomCodeConstraints.MAX_LENGTH) {
+                            joinCodeInput = digitsOnly
+                        }
+                    },
                     label = { Text("Код комнаты") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -185,7 +205,7 @@ private fun DuelLobbySection(
                 )
                 Button(
                     onClick = { onJoin(joinCodeInput) },
-                    enabled = !state.isLoading && joinCodeInput.length >= 4,
+                    enabled = !state.isLoading && joinCodeInput.length >= RoomCodeConstraints.MIN_LENGTH,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Подключиться")
@@ -202,6 +222,7 @@ private fun DuelLobbySection(
         }
     }
 }
+
 
 @Composable
 private fun DuelWaitingSection(
