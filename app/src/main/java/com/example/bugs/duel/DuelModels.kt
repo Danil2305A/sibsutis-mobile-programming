@@ -47,6 +47,7 @@ data class DuelBugSnapshot(
 )
 
 data class DuelFieldSnapshot(
+    val timestamp: Long = 0L,
     val fieldWidth: Float = 1000f,
     val fieldHeight: Float = 1000f,
     val bugs: List<DuelBugSnapshot> = emptyList(),

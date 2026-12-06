@@ -1,5 +1,8 @@
 package com.example.bugs.ui.screen
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +60,7 @@ import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import kotlin.time.Duration.Companion.seconds
 import com.example.bugs.R
+import com.example.bugs.duel.DuelBugSnapshot
 
 @Composable
 fun DuelScreen(
@@ -291,10 +296,41 @@ private fun DuelOpponentTurnSection(
     val opponent = if (state.isHost) room?.guest else room?.host
     val liveField = room?.liveField ?: DuelFieldSnapshot()
 
-    val bugImages = BugType.entries.associateWith {
-        ImageBitmap.imageResource(it.imageRes)
+    val context = LocalContext.current
+    val bugImages = remember {
+        BugType.entries.associateWith {
+            ImageBitmap.imageResource(context.resources, it.imageRes)
+        }
     }
-    val bonusImage = ImageBitmap.imageResource(R.drawable.bonus_tilt)
+    val bonusImage = remember {
+        ImageBitmap.imageResource(context.resources, R.drawable.bonus_tilt)
+    }
+
+    var prevBugs by remember { mutableStateOf<Map<Long, DuelBugSnapshot>>(emptyMap()) }
+    var currBugs by remember { mutableStateOf<Map<Long, DuelBugSnapshot>>(emptyMap()) }
+    val progress = remember { Animatable(1f) }
+
+    LaunchedEffect(liveField.timestamp) {
+        if (liveField.timestamp == 0L) return@LaunchedEffect
+        val currentT = progress.value
+        prevBugs = currBugs.mapValues { (id, target) ->
+            val start = prevBugs[id] ?: target
+            val deltaAngle = ((target.angle - start.angle + 540f) % 360f) - 180f
+            target.copy(
+                x = start.x + (target.x - start.x) * currentT,
+                y = start.y + (target.y - start.y) * currentT,
+                angle = start.angle + deltaAngle * currentT
+            )
+        }
+        currBugs = liveField.bugs.associateBy { it.id }
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 140, easing = LinearEasing)
+        )
+    }
+
+    val t = progress.value
 
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(
@@ -342,18 +378,24 @@ private fun DuelOpponentTurnSection(
                     .size(width = canvasWidthDp, height = canvasHeightDp)
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                liveField.bugs.forEach { bugSnap ->
-                    val type = runCatching { BugType.valueOf(bugSnap.typename) }
+                currBugs.values.forEach { target ->
+                    val start = prevBugs[target.id] ?: target
+                    val interpX = start.x + (target.x - start.x) * t
+                    val interpY = start.y + (target.y - start.y) * t
+                    val deltaAngle = ((target.angle - start.angle + 540f) % 360f) - 180f
+                    val interpAngle = start.angle + deltaAngle * t
+
+                    val type = runCatching { BugType.valueOf(target.typename) }
                         .getOrDefault(BugType.NORMAL)
                     val half = type.size / 2f
-                    val centerX = (bugSnap.x + half) * scale
-                    val centerY = (bugSnap.y + half) * scale
+                    val centerX = (interpX + half) * scale
+                    val centerY = (interpY + half) * scale
                     val sizePx = type.size * scale
                     val halfPx = sizePx / 2f
 
                     withTransform({
                         translate(left = centerX, top = centerY)
-                        rotate(degrees = bugSnap.angle, pivot = Offset.Zero)
+                        rotate(degrees = interpAngle, pivot = Offset.Zero)
                     }) {
                         drawImage(
                             image = bugImages.getValue(type),

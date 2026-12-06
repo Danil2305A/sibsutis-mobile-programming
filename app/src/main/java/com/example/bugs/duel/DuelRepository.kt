@@ -111,7 +111,7 @@ class DuelRepository {
         awaitClose { roomRef.removeEventListener(listener) }
     }
 
-    fun updatePlayerProgress(
+    suspend fun updatePlayerProgress(
         roomCode: String,
         isHost: Boolean,
         score: Int,
@@ -129,7 +129,7 @@ class DuelRepository {
             "${role.key}/timeLeft" to timeLeft,
             "liveField" to fieldSnapshot,
         )
-        roomsRef.child(roomCode).updateChildren(updates)
+        roomsRef.child(roomCode).updateChildren(updates).await()
     }
 
     suspend fun finishTurn(
@@ -137,7 +137,7 @@ class DuelRepository {
         isHost: Boolean,
         finalScore: Int,
         finalHits: Int,
-        finalMisses: Int
+        finalMisses: Int,
     ) {
         val role = PlayerRole.fromIsHost(isHost)
         val nextStatus = if (isHost) DuelStatus.GUEST_TURN else DuelStatus.FINISHED
@@ -148,7 +148,8 @@ class DuelRepository {
             "${role.key}/misses" to finalMisses,
             "${role.key}/timeLeft" to 0,
             "${role.key}/finishedTurn" to true,
-            "status" to nextStatus
+            "liveField" to DuelFieldSnapshot(),
+            "status" to nextStatus,
         )
         roomsRef.child(roomCode).updateChildren(updates).await()
     }

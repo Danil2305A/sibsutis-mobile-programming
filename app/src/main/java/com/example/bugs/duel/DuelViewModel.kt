@@ -215,36 +215,45 @@ class DuelViewModel(
 
         turnSyncJob?.cancel()
         turnSyncJob = viewModelScope.launch {
+            val targetIntervalInMs = 120L
+
             while (isActive && !gameViewModel.isGameOver) {
-                delay(120L)
+                val elapsedMs = kotlin.system.measureTimeMillis {
+                    val snapshot = DuelFieldSnapshot(
+                        timestamp = System.currentTimeMillis(),
+                        fieldWidth = gameViewModel.fieldWidth,
+                        fieldHeight = gameViewModel.fieldHeight,
+                        bugs = gameViewModel.bugs.map { bug ->
+                            DuelBugSnapshot(
+                                id = bug.id,
+                                x = bug.x,
+                                y = bug.y,
+                                angle = bug.angle,
+                                typename = bug.type.name
+                            )
+                        },
+                        bonusVisible = gameViewModel.bonusVisible,
+                        bonusX = gameViewModel.bonusX,
+                        bonusY = gameViewModel.bonusY,
+                        tiltModeActive = gameViewModel.tiltModeActive,
+                    )
 
-                val snapshot = DuelFieldSnapshot(
-                    fieldWidth = gameViewModel.fieldWidth,
-                    fieldHeight = gameViewModel.fieldHeight,
-                    bugs = gameViewModel.bugs.map { bug ->
-                        DuelBugSnapshot(
-                            id = bug.id,
-                            x = bug.x,
-                            y = bug.y,
-                            angle = bug.angle,
-                            typename = bug.type.name
+                    runCatching {
+                        repository.updatePlayerProgress(
+                            roomCode = room.roomCode,
+                            isHost = isHost,
+                            score = gameViewModel.score,
+                            hits = gameViewModel.hits,
+                            misses = gameViewModel.misses,
+                            timeLeft = gameViewModel.timeLeft,
+                            fieldSnapshot = snapshot,
                         )
-                    },
-                    bonusVisible = gameViewModel.bonusVisible,
-                    bonusX = gameViewModel.bonusX,
-                    bonusY = gameViewModel.bonusY,
-                    tiltModeActive = gameViewModel.tiltModeActive,
-                )
-
-                repository.updatePlayerProgress(
-                    roomCode = room.roomCode,
-                    isHost = isHost,
-                    score = gameViewModel.score,
-                    hits = gameViewModel.hits,
-                    misses = gameViewModel.misses,
-                    timeLeft = gameViewModel.timeLeft,
-                    fieldSnapshot = snapshot,
-                )
+                    }
+                }
+                val remainingDelay = targetIntervalInMs - elapsedMs
+                if (remainingDelay > 0) {
+                    delay(remainingDelay)
+                }
             }
 
             if (gameViewModel.isGameOver) {
@@ -253,7 +262,7 @@ class DuelViewModel(
                     isHost = isHost,
                     finalScore = gameViewModel.score,
                     finalHits = gameViewModel.hits,
-                    finalMisses = gameViewModel.misses
+                    finalMisses = gameViewModel.misses,
                 )
             }
         }
