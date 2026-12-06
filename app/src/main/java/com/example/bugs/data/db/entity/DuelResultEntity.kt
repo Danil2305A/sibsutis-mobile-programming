@@ -17,5 +17,6 @@ data class DuelResultEntity (
     val opponentHits: Int,
     val opponentMisses: Int,
     val difficulty: DifficultyPreset,
+    val technicalWinner: Boolean? = null,
     val playedAt: Long = System.currentTimeMillis()
 )

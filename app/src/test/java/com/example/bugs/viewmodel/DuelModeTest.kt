@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -175,6 +176,8 @@ class DuelModeTest {
         assertEquals(120, savedSlot.captured.myScore)
         assertEquals(90, savedSlot.captured.opponentScore)
         assertEquals(DifficultyPreset.MEDIUM, savedSlot.captured.difficulty)
+
+        duelViewModel.leaveOrAbortDuel(gameViewModel)
     }
 
     /**
@@ -185,7 +188,11 @@ class DuelModeTest {
      *    матч немедленно переводится в ABORTED без сохранения в БД.
      */
     @Test
-    fun rematchStartsNewMatchAndOpponentDisconnectAbortsMatch() = runTest {
+    fun rematchStartsNewMatchAndOpponentDisconnectGrantsTechnicalWinAfterTimeout() = runTest {
+        kotlinx.coroutines.Dispatchers.setMain(
+            kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        )
+
         coEvery { repository.createRoom(any(), any()) } returns "7777"
         val duelViewModel = DuelViewModel(repository, duelDao)
 
@@ -203,19 +210,16 @@ class DuelModeTest {
         roomFlow.value = baseRoom
         runCurrent()
 
-        // Хост нажимает «Реванш» -> в репозиторий уходит запрос готовности
         duelViewModel.requestRematch()
         runCurrent()
         coVerify { repository.requestRematch("7777", true) }
 
-        // Оба игрока готовы -> Хост автоматически инициирует startRematch
         roomFlow.value = baseRoom.copy(
             host = baseRoom.host.copy(rematchReady = true)
         )
         runCurrent()
         coVerify(exactly = 1) { repository.startRematch(any(), any()) }
 
-        // Начался матч #2 (ход Гостя), но у Гостя обрывается интернет (connected = false)
         roomFlow.value = baseRoom.copy(
             matchNumber = 2,
             status = DuelStatus.GUEST_TURN,
@@ -224,9 +228,17 @@ class DuelModeTest {
         )
         runCurrent()
 
-        assertEquals(DuelPhase.ABORTED, duelViewModel.uiState.phase)
-        assertEquals("Соперник отключился. Матч прерван.", duelViewModel.uiState.errorMessage)
-        // За второй (прерванный) матч запись в БД добавляться не должна (остаётся только 1 запись за первый матч)
-        coVerify(exactly = 1) { duelDao.insertDuelResult(any()) }
+        assertTrue(duelViewModel.uiState.opponentReconnectSecondsLeft > 0)
+        assertTrue(duelViewModel.uiState.isPausedByConnection)
+
+        advanceTimeBy(15_500L)
+        runCurrent()
+
+        coVerify(exactly = 1) { repository.claimTechnicalWin("7777", winnerIsHost = true) }
+
+        // Останавливаем фоновые циклы heartbeat перед завершением runTest
+        duelViewModel.leaveOrAbortDuel(gameViewModel)
+        runCurrent()
     }
+
 }

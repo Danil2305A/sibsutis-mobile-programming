@@ -19,7 +19,7 @@ import com.example.bugs.data.db.entity.ScoreEntity
         ScoreEntity::class,
         DuelResultEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase: RoomDatabase() {

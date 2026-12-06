@@ -25,6 +25,7 @@ data class DuelConfig(
 data class DuelPlayerState(
     val name: String = "",
     val connected: Boolean = false,
+    val lastSeen: Long = 0L,
     val score: Int = 0,
     val hits: Int = 0,
     val misses: Int = 0,

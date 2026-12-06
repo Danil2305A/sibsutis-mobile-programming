@@ -55,8 +55,12 @@ fun DuelHistoryScreen() {
         return
     }
 
-    val wins = duels.count { it.myScore > it.opponentScore }
-    val losses = duels.count { it.myScore < it.opponentScore }
+    val wins = duels.count {
+        it.technicalWinner == true || (it.technicalWinner == null && it.myScore > it.opponentScore)
+    }
+    val losses = duels.count {
+        it.technicalWinner == false || (it.technicalWinner == null && it.myScore < it.opponentScore)
+    }
     val draws = duels.size - wins - losses
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -116,6 +120,8 @@ private fun DuelHistoryItem(
     var expanded by rememberSaveable { mutableStateOf(false) }
 
     val (outcomeText, outcomeColor) = when {
+        duel.technicalWinner == true -> "Тех. победа" to MaterialTheme.colorScheme.primary
+        duel.technicalWinner == false -> "Тех. поражение" to MaterialTheme.colorScheme.error
         duel.myScore > duel.opponentScore -> "Победа" to MaterialTheme.colorScheme.primary
         duel.myScore < duel.opponentScore -> "Поражение" to MaterialTheme.colorScheme.error
         else -> "Ничья" to MaterialTheme.colorScheme.secondary

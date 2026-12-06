@@ -127,6 +127,7 @@ class DuelRepository {
             "${role.key}/hits" to hits,
             "${role.key}/misses" to misses,
             "${role.key}/timeLeft" to timeLeft,
+            "${role.key}/lastSeen" to System.currentTimeMillis(),
             "liveField" to fieldSnapshot,
         )
         roomsRef.child(roomCode).updateChildren(updates).await()
@@ -256,4 +257,15 @@ class DuelRepository {
             )
         ).await()
     }
+
+    suspend fun sendHeartbeat(roomCode: String, isHost: Boolean) {
+        val role = PlayerRole.fromIsHost(isHost)
+        roomsRef.child(roomCode).updateChildren(
+            mapOf(
+                "${role.key}/lastSeen" to System.currentTimeMillis(),
+                "${role.key}/connected" to true
+            )
+        ).await()
+    }
+
 }

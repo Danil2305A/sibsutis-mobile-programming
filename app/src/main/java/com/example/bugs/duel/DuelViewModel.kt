@@ -63,6 +63,11 @@ class DuelViewModel(
     private var turnStartedKey: String? = null
     private var rematchStartingForMatch: Int = 0
 
+    private var heartbeatSenderJob: Job? = null
+    private var heartbeatWatchdogJob: Job? = null
+    private var lastOpponentSeenRemote: Long = 0L
+    private var lastOpponentActivityLocalAt: Long = 0L
+
     fun createDuel(
         playerName: String,
         currentSettings: GameSettings,
@@ -147,6 +152,37 @@ class DuelViewModel(
     private fun startObserving(roomCode: String, isHost: Boolean, gameViewModel: GameViewModel) {
         observeOwnConnection(roomCode, isHost)
         observeRoom(roomCode, isHost, gameViewModel)
+        startHeartbeatLoops(roomCode, isHost)
+    }
+
+    private fun startHeartbeatLoops(roomCode: String, isHost: Boolean) {
+        heartbeatSenderJob?.cancel()
+        heartbeatWatchdogJob?.cancel()
+        lastOpponentSeenRemote = 0L
+        lastOpponentActivityLocalAt = System.currentTimeMillis()
+
+        heartbeatSenderJob = viewModelScope.launch {
+            while (isActive) {
+                delay(1_000L)
+                if (uiState.isMatchActive && !uiState.isSelfDisconnected) {
+                    runCatching { repository.sendHeartbeat(roomCode, isHost) }
+                }
+            }
+        }
+
+        heartbeatWatchdogJob = viewModelScope.launch {
+            while (isActive) {
+                delay(1_000L)
+                val state = uiState
+                val isOngoingTurn = state.phase == DuelPhase.MY_TURN || state.phase == DuelPhase.OPPONENT_TURN
+                if (isOngoingTurn && !state.isSelfDisconnected) {
+                    val silenceMs = System.currentTimeMillis() - lastOpponentActivityLocalAt
+                    if (silenceMs > SILENCE_TIMEOUT_MS) {
+                        startReconnectTimeoutIfNeeded(roomCode, isHost)
+                    }
+                }
+            }
+        }
     }
 
     private fun observeOwnConnection(roomCode: String, isHost: Boolean) {
@@ -192,16 +228,20 @@ class DuelViewModel(
                     return@collect
                 }
 
-                val opponentConnected = if (isHost) {
-                    room.guest == null || room.guest.connected
-                } else {
-                    room.host.connected
+                val opponentState = if (isHost) room.guest else room.host
+                val opponentConnected = opponentState?.connected ?: true
+                val remoteSeen = opponentState?.lastSeen ?: 0L
+                if (remoteSeen != 0L && remoteSeen != lastOpponentSeenRemote) {
+                    lastOpponentSeenRemote = remoteSeen
+                    lastOpponentActivityLocalAt = System.currentTimeMillis()
                 }
 
                 val isOngoingTurn = room.status == DuelStatus.HOST_TURN || room.status == DuelStatus.GUEST_TURN
+                val isSilent = (System.currentTimeMillis() - lastOpponentActivityLocalAt) > SILENCE_TIMEOUT_MS
+
                 if (!opponentConnected && isOngoingTurn) {
                     startReconnectTimeoutIfNeeded(roomCode, isHost)
-                } else {
+                } else if (opponentConnected && !isSilent) {
                     cancelReconnectTimeout()
                 }
 
@@ -218,16 +258,15 @@ class DuelViewModel(
                 val turnKey = "${room.matchNumber}_${room.status}"
                 if (newPhase == DuelPhase.MY_TURN && turnStartedKey != turnKey) {
                     turnStartedKey = turnKey
+                    lastOpponentActivityLocalAt = System.currentTimeMillis()
                     startLocalTurn(room, isHost, gameViewModel)
                 }
-
                 if (newPhase == DuelPhase.FINISHED) {
                     cancelReconnectTimeout()
                     if (uiState.savedMatchNumber != room.matchNumber) {
                         uiState = uiState.copy(savedMatchNumber = room.matchNumber)
                         saveResult(room, isHost)
                     }
-
                     val bothReady = room.host.rematchReady && (room.guest?.rematchReady == true)
                     if (bothReady && isHost && rematchStartingForMatch != room.matchNumber) {
                         rematchStartingForMatch = room.matchNumber
@@ -239,10 +278,8 @@ class DuelViewModel(
             }
         }
     }
-
     private fun startReconnectTimeoutIfNeeded(roomCode: String, isHost: Boolean) {
         if (reconnectTimeoutJob?.isActive == true) return
-
         reconnectTimeoutJob = viewModelScope.launch {
             for (sec in RECONNECT_GRACE_SECONDS downTo 1) {
                 uiState = uiState.copy(opponentReconnectSecondsLeft = sec)
@@ -255,7 +292,6 @@ class DuelViewModel(
             }
         }
     }
-
     private fun cancelReconnectTimeout() {
         reconnectTimeoutJob?.cancel()
         reconnectTimeoutJob = null
@@ -263,7 +299,6 @@ class DuelViewModel(
             uiState = uiState.copy(opponentReconnectSecondsLeft = 0)
         }
     }
-
     private suspend fun saveResult(room: DuelRoom, isHost: Boolean) {
         val me = if (isHost) room.host else room.guest
         val opponent = if (isHost) room.guest else room.host
@@ -272,29 +307,23 @@ class DuelViewModel(
         }.getOrDefault(DifficultyPreset.MEDIUM)
         if (me != null && opponent != null) {
             val myRoleKey = PlayerRole.fromIsHost(isHost).key
-            val iWonByTech = room.winnerRole == myRoleKey
-            val oppWonByTech = room.winnerRole.isNotEmpty() && room.winnerRole != myRoleKey
-            val recordedMyScore = when {
-                iWonByTech -> maxOf(me.score, opponent.score + 1)
-                oppWonByTech -> 0
-                else -> me.score
-            }
-            val recordedOppScore = when {
-                oppWonByTech -> maxOf(opponent.score, me.score + 1)
-                iWonByTech -> 0
-                else -> opponent.score
+            val technicalWinner: Boolean? = when {
+                room.winnerRole == myRoleKey -> true
+                room.winnerRole.isNotEmpty() -> false
+                else -> null
             }
             duelDao.insertDuelResult(
                 DuelResultEntity(
                     myName = me.name,
                     opponentName = opponent.name,
-                    myScore = recordedMyScore,
+                    myScore = me.score,
                     myHits = me.hits,
                     myMisses = me.misses,
-                    opponentScore = recordedOppScore,
+                    opponentScore = opponent.score,
                     opponentHits = opponent.hits,
                     opponentMisses = opponent.misses,
-                    difficulty = difficulty
+                    difficulty = difficulty,
+                    technicalWinner = technicalWinner
                 )
             )
         }
@@ -388,6 +417,8 @@ class DuelViewModel(
         turnSyncJob?.cancel()
         roomObserverJob?.cancel()
         connectionObserverJob?.cancel()
+        heartbeatSenderJob?.cancel()
+        heartbeatWatchdogJob?.cancel()
         turnStartedKey = null
         rematchStartingForMatch = 0
         gameViewModel.resetGame(keepDuelConfig = false)
@@ -406,10 +437,13 @@ class DuelViewModel(
         turnSyncJob?.cancel()
         roomObserverJob?.cancel()
         connectionObserverJob?.cancel()
+        heartbeatSenderJob?.cancel()
+        heartbeatWatchdogJob?.cancel()
         repository.cleanupDisconnectHandler()
     }
     companion object {
         private const val COUNTDOWN_START = 3
         private const val RECONNECT_GRACE_SECONDS = 15
+        private const val SILENCE_TIMEOUT_MS = 3_000L
     }
 }
